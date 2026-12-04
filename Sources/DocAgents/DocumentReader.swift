@@ -41,7 +41,10 @@ public struct DocumentReader: Sendable {
                 instructions: AgentPrompts.documentProfileInstructions(
                     languages: languages
                 ),
-                prompt: AgentPrompts.documentProfilePrompt(sample: sample),
+                prompt: AgentPrompts.documentProfilePrompt(
+                    sample: sample,
+                    languages: languages
+                ),
                 expecting: .prose(approximately: 700)
             )
             return AgentPrompts.profile(from: answer)

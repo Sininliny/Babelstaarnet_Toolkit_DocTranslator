@@ -132,6 +132,24 @@ func runNameChecks(_ report: Report) async {
         language: languages.source
     )
     report.equal(names.count, 2, "only the names the model was sure of")
+
+    // The form asks for an arrow rather than a vertical bar, because a bar is
+    // markdown table syntax and a model asked for one answers with a table.
+    // Both are read: which character the model reached for is not worth
+    // discarding a looked-up name over.
+    let arrowed = AgentPrompts.names(
+        from: """
+            NAME: 布洛芬 => ibuprofen => its international nonproprietary name
+            NAME: 头孢克肟 => UNKNOWN
+            """,
+        language: languages.source
+    )
+    report.equal(arrowed.count, 1, "a name separated by arrows is read")
+    report.equal(
+        arrowed.first?.basis,
+        "its international nonproprietary name",
+        "with its basis intact"
+    )
     report.equal(names.first?.rendering, "ibuprofen", "the rendering is read")
     report.equal(
         names.first?.basis,

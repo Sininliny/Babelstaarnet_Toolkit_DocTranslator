@@ -55,6 +55,19 @@ if CommandLine.arguments.contains("--vlm-probe") {
     await VLMProbe.run()
     exit(0)
 }
+
+// Whether the document is read before it is translated, which is the one
+// stage whose failure is a missing line of progress text rather than a wrong
+// answer: `swift run --traits MLXEngine Checks --profile-probe [model-id]`.
+if let index = CommandLine.arguments.firstIndex(of: "--profile-probe") {
+    let next = index + 1
+    await ProfileProbe.run(
+        modelID: next < CommandLine.arguments.count
+            ? CommandLine.arguments[next]
+            : nil
+    )
+    exit(0)
+}
 #endif
 
 if CommandLine.arguments.contains("--local-model") {

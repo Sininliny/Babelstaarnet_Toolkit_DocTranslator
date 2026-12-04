@@ -72,7 +72,10 @@ public struct NameResolver: Sendable {
                     brief: brief,
                     limit: Self.limit
                 ),
-                prompt: AgentPrompts.namePrompt(sample: sample),
+                prompt: AgentPrompts.namePrompt(
+                    sample: sample,
+                    languages: languages
+                ),
                 expecting: .prose(approximately: 900)
             )
             return AgentPrompts.names(

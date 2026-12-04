@@ -257,6 +257,16 @@ public enum AgentPrompts {
     public static let backgroundMarker = "BACKGROUND:"
     public static let registerMarker = "REGISTER:"
     public static let termMarker = "TERM:"
+    /// What separates a term from its rendering.
+    ///
+    /// An arrow rather than a vertical bar, and the reason is what a bar
+    /// means to a model trained on markdown: it is table syntax. Asked for
+    /// `TERM: <term> | <rendering>` and pressed on the point, Qwen2.5-VL
+    /// answers with an actual table — a header row, a `---|---` rule, and
+    /// not one marker in the whole reply. Asked for it loosely, it drops the
+    /// bar and writes one half. Neither produces a glossary, which is the
+    /// part of the profile that pays.
+    public static let termSeparator = "=>"
     public static let noteMarker = "NOTE:"
 
     /// Asks what the document is before asking for a word of it to be
@@ -293,8 +303,8 @@ public enum AgentPrompts {
         happened, and what this document is meant to bring about>
         \(registerMarker) <how the \(languages.target.promptName) should \
         sound: formal legal, plain official, technical, personal>
-        \(termMarker) <a term in \(languages.source.promptName)> | <how it \
-        should be rendered every time it appears>
+        \(termMarker) <a term in \(languages.source.promptName)> \
+        \(termSeparator) <how it should be rendered every time it appears>
         \(noteMarker) <anything a translator seeing only one sentence of \
         this would get wrong>
 
@@ -304,22 +314,69 @@ public enum AgentPrompts {
         name or a description of it — so answer it even when the document \
         is unremarkable.
 
-        Give up to eight TERM lines. Choose the terms that recur and that \
-        have more than one defensible translation — parties, defined terms, \
-        terms of art, names of bodies. Do not list words with only one \
-        possible rendering; a glossary of the obvious crowds out the entries \
-        that matter.
+        A \(termMarker) line is one term and nothing else, in three parts: \
+        the marker, then the term copied from the document in \
+        \(languages.source.promptName) exactly as it is printed there, \
+        then \(termSeparator), then the \(languages.target.promptName) to \
+        render it as every time it appears. Write \(termMarker) again at \
+        the start of each one. A single \
+        \(termMarker) with a list underneath it is not the form, and \
+        neither is a line with one half of a term on it — that names \
+        something without saying what to call it. Both are thrown away.
+
+        Give up to eight of them. Choose the terms that recur and that have \
+        more than one defensible translation — parties, defined terms, \
+        terms of art, names of bodies. A case number, a date, an amount and \
+        a telephone number are not terms: they are copied rather than \
+        rendered, and there is nothing to agree about them. Do not list \
+        words with only one possible rendering either; a glossary of the \
+        obvious crowds out the entries that matter.
 
         Give at most three NOTE lines, and none at all if nothing needs \
         saying.
+
+        Write the answer in \(languages.target.promptName), whatever \
+        language the document is in. The one exception is the left of a \
+        \(termMarker) line, which is the only \
+        \(languages.source.promptName) in your reply and is copied from \
+        the document rather than translated. Do not summarize the document, \
+        do not repeat any of it back, and write nothing outside the form. \
+        The first characters of your reply are \(kindMarker)
         """
     }
 
-    public static func documentProfilePrompt(sample: String) -> String {
+    /// The question is asked again after the document, not only before it.
+    ///
+    /// A prompt that is nothing but a document reads as "summarize this", and
+    /// that is what comes back: a small model handed a page of Chinese and a
+    /// form it was shown several hundred words earlier answers with a Chinese
+    /// précis of the page and not one line of the form. Nothing downstream
+    /// sees that, because an answer with no markers in it parses to an empty
+    /// profile and an empty profile is what this stage returns when it fails
+    /// — so the document goes untranslated-against-nothing and the only
+    /// symptom is a line of progress text that never appears.
+    ///
+    /// Restating the form after the sample is what fixes it, and it is the
+    /// same lesson `PromptProbe` found for the translator: what a small model
+    /// does is decided by the last thing it was asked, not by the longest
+    /// thing it was told.
+    public static func documentProfilePrompt(
+        sample: String,
+        languages: LanguagePair
+    ) -> String {
         """
-        Here is the document:
+        Here is the document. It is taken from across it and marked with the \
+        page each part came from, so expect gaps between the parts.
 
         \(sample)
+
+        Now say what this document is, in the form you were given: one \
+        \(kindMarker) line, one \(fieldMarker) line, one \
+        \(subjectMarker) line, one \(backgroundMarker) line, one \
+        \(registerMarker) line, then the \(termMarker) lines and the \
+        \(noteMarker) lines. Write it in \
+        \(languages.target.promptName). Nothing else: not the document, \
+        and not a summary of it.
         """
     }
 
@@ -347,11 +404,21 @@ public enum AgentPrompts {
                     profile.notes.append(note)
                 }
             } else if trimmed.hasPrefix(termMarker) {
-                let parts = value(termMarker).components(separatedBy: "|")
+                // Either separator. The arrow is what the form asks for; a
+                // model that reaches for a vertical bar instead has still
+                // answered the question, and throwing the line away over
+                // which character it chose would discard the one part of
+                // the profile that stops page seven disagreeing with page
+                // one.
+                let line = value(termMarker)
+                let separator = line.contains(termSeparator)
+                    ? termSeparator
+                    : "|"
+                let parts = line.components(separatedBy: separator)
                 guard parts.count >= 2 else { continue }
                 let source = parts[0].trimmingCharacters(in: .whitespaces)
                 let target = parts.dropFirst()
-                    .joined(separator: "|")
+                    .joined(separator: separator)
                     .trimmingCharacters(in: .whitespaces)
                 guard !source.isEmpty, !target.isEmpty,
                       profile.terms.count < 8 else { continue }
@@ -447,9 +514,10 @@ public enum AgentPrompts {
 
             Answer with one line per name and nothing else:
 
-            \(nameMarker) <the name as printed in the source> | <its \
-            established \(languages.target.promptName) form> | <what makes \
-            that its name, in a few words>
+            \(nameMarker) <the name as printed in the source> \
+            \(termSeparator) <its established \
+            \(languages.target.promptName) form> \(termSeparator) <what \
+            makes that its name, in a few words>
 
             Four rules, and the first matters more than being thorough:
 
@@ -481,12 +549,28 @@ public enum AgentPrompts {
         return instructions
     }
 
-    public static func namePrompt(sample: String) -> String {
+    /// The question is asked again after the document, for the reason set
+    /// out on `documentProfilePrompt`: a prompt that ends with a page of the
+    /// source language reads as "summarize this", and that is what a small
+    /// model returns — the document handed back in its own language, no
+    /// markers in it, and a name list that parses to nothing. An empty list
+    /// is also what this stage returns for a document that has no names in
+    /// it, so neither the pipeline nor the reader can tell the two apart.
+    public static func namePrompt(
+        sample: String,
+        languages: LanguagePair
+    ) -> String {
         """
         Here is the document. It is taken from across it and marked with the \
         page each part came from, so expect gaps between the parts.
 
         \(sample)
+
+        Now list the names in it that already have an established \
+        \(languages.target.promptName) form, one \(nameMarker) line each, \
+        in \(languages.target.promptName) — or the single word \
+        \(noNamesMarker) if it contains none. Nothing else: not the \
+        document, and not a summary of it.
         """
     }
 
@@ -512,8 +596,16 @@ public enum AgentPrompts {
         for line in text.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix(nameMarker) else { continue }
-            let parts = String(trimmed.dropFirst(nameMarker.count))
-                .components(separatedBy: "|")
+            // Either separator, as with a term line: the arrow is what the
+            // form asks for, and a model that reaches for a vertical bar has
+            // still named the thing and said what it is called.
+            let line = String(trimmed.dropFirst(nameMarker.count))
+            let parts = line
+                .components(
+                    separatedBy: line.contains(termSeparator)
+                        ? termSeparator
+                        : "|"
+                )
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count >= 2 else { continue }
             let source = parts[0]

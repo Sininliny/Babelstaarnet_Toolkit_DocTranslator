@@ -18,8 +18,8 @@ func runProfileChecks(_ report: Report) async {
             KIND: a court enforcement notice
             SUBJECT: an order to pay a judgment debt
             REGISTER: formal legal
-            TERM: 被执行人 | the person subject to enforcement
-            TERM: 申请执行人 | the applicant for enforcement
+            TERM: 被执行人 => the person subject to enforcement
+            TERM: 申请执行人 => the applicant for enforcement
             NOTE: 本院 refers to the issuing court, not the reader.
             """
     )
@@ -67,6 +67,41 @@ func runProfileChecks(_ report: Report) async {
     report.expect(
         AgentPrompts.profile(from: "I could not read this.").isEmpty,
         "an answer that ignores the form yields no profile"
+    )
+
+    // A vertical bar as well as the arrow. The form asks for the arrow —
+    // a bar is markdown table syntax and a model pressed on the point
+    // answers with an actual table — but a model that reaches for one
+    // anyway has still said which rendering it wants, and the glossary is
+    // the part of the profile that pays.
+    report.equal(
+        AgentPrompts.profile(
+            from: "TERM: 甲方 | Party A"
+        ).terms["甲方"],
+        "Party A",
+        "a term separated by a bar is still read"
+    )
+    report.expect(
+        AgentPrompts.profile(from: "TERM: 甲方").terms.isEmpty,
+        "and a term with no rendering is not: it names something without "
+            + "saying what to call it"
+    )
+
+    // The one failure that produced no profile at all on a real run, and no
+    // visible symptom but a line of progress text that never appeared: the
+    // model answering the question it was asked rather than the form it was
+    // given. Nothing here can make a model comply — what it can do is stop
+    // the answer being mistaken for a document that was read.
+    report.expect(
+        AgentPrompts.profile(
+            from: """
+                这是一份关于门禁系统升级的通知，具体内容如下：
+
+                北京市朝阳区人民法院
+                关于门禁系统升级的通知
+                """
+        ).isEmpty,
+        "a summary of the document instead of the form yields no profile"
     )
 
     report.begin("profile/prompts")
