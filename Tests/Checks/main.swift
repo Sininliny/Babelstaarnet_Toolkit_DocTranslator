@@ -28,10 +28,15 @@ if CommandLine.arguments.contains("--ocr-probe") {
 // The model checks download weights and need a GPU, so they are asked for
 // rather than included: `swift run --traits MLXEngine Checks --local-model`.
 #if MLXEngine
+// `--full-run <directory> [model id]`. The model is nameable because the
+// answer depends on it: the 3B and the 7B do not read the same page into the
+// same blocks, and a report of what the run did that does not say which model
+// did it cannot be repeated.
 if CommandLine.arguments.count > 2,
    CommandLine.arguments[1] == "--full-run" {
     try await FullRun.run(
-        writingTo: URL(fileURLWithPath: CommandLine.arguments[2])
+        writingTo: URL(fileURLWithPath: CommandLine.arguments[2]),
+        model: CommandLine.arguments.dropFirst(3).first
     )
     exit(0)
 }
@@ -46,8 +51,10 @@ if CommandLine.arguments.contains("--model-state") {
     exit(0)
 }
 
-if CommandLine.arguments.contains("--prompt-probe") {
-    await PromptProbe.run()
+if let flag = CommandLine.arguments.firstIndex(of: "--prompt-probe") {
+    await PromptProbe.run(
+        model: CommandLine.arguments.dropFirst(flag + 1).first
+    )
     exit(0)
 }
 

@@ -20,7 +20,10 @@ import UniformTypeIdentifiers
 /// out. It is slow and it needs the weights, so it is a command rather than
 /// a check — but it is the only thing that answers "does the product work".
 enum FullRun {
-    static func run(writingTo directory: URL) async throws {
+    static func run(
+        writingTo directory: URL,
+        model named: String? = nil
+    ) async throws {
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true
@@ -44,7 +47,22 @@ enum FullRun {
         CGImageDestinationFinalize(destination)
 
         let provider = try DocumentLoader.open(source)
-        let store = MLXModelStore()
+        // Which model, said out loud rather than defaulted to silently. The
+        // page a 3B reads and the page a 7B reads are not the same page —
+        // the smaller one runs the five header lines together into one block
+        // — so a run reported without its model cannot be repeated.
+        var spec = LocalModelCatalogue.fallback
+        if let named {
+            guard let found = LocalModelCatalogue.model(id: named) else {
+                print("No model in the catalogue is called \(named).")
+                for candidate in LocalModelCatalogue.all {
+                    print("  \(candidate.id)")
+                }
+                return
+            }
+            spec = found
+        }
+        let store = MLXModelStore(model: spec)
         let model = await store.model
         print("Loading \(model.displayName)…")
         _ = try await store.prepare()
