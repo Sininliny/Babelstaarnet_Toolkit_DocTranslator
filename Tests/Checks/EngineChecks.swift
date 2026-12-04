@@ -73,6 +73,42 @@ func runEngineChecks(_ report: Report) async {
         )
     }
 
+    // The dense page, which is the one the block boundaries are hard on: a
+    // header of five short lines, evenly spaced, in type of one size, and
+    // only the last of them carrying a sentence stop. The geometry of that is
+    // checked against fabricated boxes in `layout/the measure`; this is the
+    // same page drawn and read for real, because the numbers those boxes
+    // stand for come from here.
+    if let dense = Fixtures.page(
+        lines: Fixtures.dense,
+        footer: "第 1 页",
+        fontSize: 30,
+        startY: 150
+    ),
+       let denseReading = try? await VisionTranscriber().transcribe(
+           PageImage(
+               index: 0,
+               image: dense,
+               pointSize: CGSize(width: dense.width, height: dense.height)
+           ),
+           language: chinese
+       ) {
+        // Loosely stated on purpose: what must hold is that the header is
+        // read as separate things, not that a recognizer returned any
+        // particular string.
+        let opening = denseReading.blocks.first { $0.text.contains("执行通知书") }
+        report.expect(
+            opening?.text.contains("案号") == false,
+            "the notice's title is not read as one block with the case "
+                + "number under it: got “\(opening?.text.prefix(60) ?? "")”"
+        )
+        report.expect(
+            denseReading.blocks.allSatisfy { $0.lines.count <= 2 },
+            "no block on the page runs to more than the two lines any of its "
+                + "sentences are printed across"
+        )
+    }
+
     report.begin("ingest")
     guard let pdfData = Fixtures.pdf(lines: lines) else {
         report.expect(false, "the PDF fixture could not be written")

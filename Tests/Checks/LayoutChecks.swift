@@ -115,6 +115,125 @@ func runLayoutChecks(_ report: Report) {
         "a full-width line separates the columns above it from those below"
     )
 
+    report.begin("layout/the measure")
+
+    // The signal a gap does not carry. These are the five header lines of the
+    // court notice, at the widths Vision reports for them, followed by the
+    // line that sets the page's measure. They are evenly spaced, in one
+    // column, in type of one size — so the gap, the column and the size all
+    // say *continues* — and only the last two carry a sentence stop, so
+    // nothing downstream cut them either. They arrived as one block of a
+    // hundred characters, which was the only block on that page the
+    // translator could not render.
+    let header = BlockAssembly.blocks(
+        from: [
+            line("北京市朝阳区人民法院执行通知书", x: 0.072, y: 0.070, width: 0.365),
+            line("案号：（2024）京0105执12345号", x: 0.072, y: 0.100, width: 0.372),
+            line(
+                "被执行人：王小明，身份证号110105199003074567",
+                x: 0.072,
+                y: 0.132,
+                width: 0.554
+            ),
+            line("申请执行人：北京安泰科技有限公司", x: 0.074, y: 0.163, width: 0.386),
+            line(
+                "本院于2024年3月15日立案执行，依法向你发出本通知。",
+                x: 0.072,
+                y: 0.193,
+                width: 0.595
+            ),
+            line(
+                "逾期未履行的，本院将依法强制执行，并加倍支付迟延履行期间的债务利息。",
+                x: 0.072,
+                y: 0.224,
+                width: 0.815
+            )
+        ],
+        pageIndex: 0,
+        language: chinese
+    )
+    report.equal(
+        header.count,
+        6,
+        "a line that stops short of the measure ends its paragraph"
+    )
+    report.equal(
+        header.first?.text,
+        "北京市朝阳区人民法院执行通知书",
+        "so the title is a block of its own"
+    )
+    report.equal(
+        header.dropFirst().first?.text,
+        "案号：（2024）京0105执12345号",
+        "and the case number is not part of it"
+    )
+
+    // And the rule must leave a paragraph alone: these lines stop within a
+    // character of the measure, which is what a line that wrapped looks like.
+    let wrapped = BlockAssembly.blocks(
+        from: [
+            line(
+                "本院经审理查明，被告自二零二三年一月起连续拖欠原告货款，",
+                x: 0.070,
+                y: 0.094,
+                width: 0.887
+            ),
+            line(
+                "并在多次催告之后仍未支付，其行为已经构成根本违约，应当依",
+                x: 0.068,
+                y: 0.134,
+                width: 0.907
+            ),
+            line("法承担相应的民事责任。", x: 0.072, y: 0.174, width: 0.360)
+        ],
+        pageIndex: 0,
+        language: chinese
+    )
+    report.equal(
+        wrapped.count,
+        1,
+        "lines that run to the measure are one paragraph across all of them"
+    )
+
+    // The room left at the end of a line is counted in characters of the type
+    // on it rather than as a share of the column, because a share is a
+    // different amount of text in a different column. In this cell, seven
+    // characters wide, a line that stops two characters short has left a
+    // third of the measure empty — and what is on the page is one label,
+    // wrapped, which a rule written as a percentage would cut into three.
+    let cell = BlockAssembly.blocks(
+        from: [
+            line("挥发性有机", x: 0.30, y: 0.40, width: 0.100),
+            line("化合物总量", x: 0.30, y: 0.43, width: 0.100),
+            line("的检出限值参考", x: 0.30, y: 0.46, width: 0.140)
+        ],
+        pageIndex: 0,
+        language: chinese
+    )
+    report.equal(cell.count, 1, "a narrow column is not cut at every line")
+
+    // The measure belongs to the column rather than to the page. Taken from
+    // the page, the wider column's lines would be the mark every line in the
+    // narrower one fell short of, and the whole of it would be cut at every
+    // line.
+    var uneven: [RecognizedLine] = []
+    for step in 0..<4 {
+        let y = 0.2 + Double(step) * 0.03
+        uneven.append(line("左栏第\(step)行的正文内容", x: 0.06, y: y, width: 0.30))
+        uneven.append(
+            line("右栏第\(step)行的正文比左栏宽得多", x: 0.56, y: y, width: 0.38)
+        )
+    }
+    report.equal(
+        BlockAssembly.blocks(
+            from: uneven,
+            pageIndex: 0,
+            language: chinese
+        ).count,
+        2,
+        "a narrow column beside a wide one is still one paragraph"
+    )
+
     report.begin("layout/kinds")
     // Page furniture: short, alone, pinned to the bottom.
     let furniture = BlockAssembly.blocks(

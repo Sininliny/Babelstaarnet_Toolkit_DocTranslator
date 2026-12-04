@@ -39,7 +39,7 @@ public enum BlockAssembly {
 
         let ordered = readingOrder(of: kept)
         let median = medianHeight(of: kept)
-        let grouped = group(ordered, medianHeight: median)
+        let grouped = group(ordered, medianHeight: median, language: language)
 
         var blocks: [SourceBlock] = []
         for run in grouped {
@@ -319,15 +319,27 @@ public enum BlockAssembly {
 
     public static func group(
         _ lines: [RecognizedLine],
-        medianHeight: Double
+        medianHeight: Double,
+        language: SourceLanguage
     ) -> [[RecognizedLine]] {
+        let gutter = gutter(in: lines)
         var groups: [[RecognizedLine]] = []
         for line in lines {
             guard var current = groups.last, let previous = current.last else {
                 groups.append([line])
                 continue
             }
-            if continuesLine(previous, line) {
+            // Two questions, and both have to be yes: is the line below near
+            // enough, in the same column and of the same size to be the
+            // continuation of this one — and did this one run out of room, or
+            // did it stop because what was printed on it ended?
+            if continuesLine(previous, line),
+               fillsMeasure(
+                   previous,
+                   among: lines,
+                   gutter: gutter,
+                   language: language
+               ) {
                 current.append(line)
                 groups[groups.count - 1] = current
             } else {
@@ -335,6 +347,85 @@ public enum BlockAssembly {
             }
         }
         return groups
+    }
+
+    /// Whether a line was still going when it ran out of room — which is what
+    /// a wrapped line is — or stopped because the text on it ended.
+    ///
+    /// This is the signal the assembler was missing, and the one a person
+    /// reads without noticing. On the fabricated court notice, the five lines
+    /// of the header — the title, the case number, the respondent, the
+    /// applicant, and the opening sentence — are evenly spaced, in one
+    /// column, in type of one size, so the three tests in `continuesLine` all
+    /// say *continues*, and only the first four carry no sentence stop, so
+    /// nothing downstream cut them either. The five arrived as one block of a
+    /// hundred characters: five unrelated things for the translator to
+    /// render as one, and the only block on that page it could not.
+    ///
+    /// What the page says plainly is that each of those five lines stops
+    /// between ten and twenty-five characters short of the measure the page
+    /// was set to, while a paragraph whose lines really did wrap — measured
+    /// on a page of the same type at the same size — stops within half a
+    /// character of it. A line with that much room left at the end of it had
+    /// nothing more to put there.
+    ///
+    /// The room is counted in characters of the type on *that* line rather
+    /// than as a share of the column, because the share depends on how wide
+    /// the column is: a form's cell is five or six characters across, and a
+    /// rule written as a percentage cuts a wrapped line in one every time it
+    /// leaves a character empty.
+    public static func fillsMeasure(
+        _ line: RecognizedLine,
+        among lines: [RecognizedLine],
+        gutter: Double?,
+        language: SourceLanguage
+    ) -> Bool {
+        let measure = lines
+            .filter { shares(column: $0, with: line, gutter: gutter) }
+            .map(\.box.maxX)
+            .max() ?? line.box.maxX
+        let room = measure - line.box.maxX
+        guard room > 0 else { return true }
+
+        // The average advance of the type on the line, taken from the line
+        // itself: it is the one measurement available here that is in the
+        // same units as the box, and it adapts to a line of digits, which are
+        // narrower than the hanzi beside them.
+        let characters = Double(line.text.count)
+        guard characters > 0, line.box.width > 0 else { return true }
+        let advance = line.box.width / characters
+        return room / advance <= slack(for: language)
+    }
+
+    /// How much room a line may have at the end of it and still be a line
+    /// that wrapped, in characters of its own type.
+    ///
+    /// A script set solid stops one character short at most — two where a
+    /// mark may not begin a line — so six is three times the worst case, and
+    /// still well under the ten that the tightest of the notice's header
+    /// lines leaves empty. A space-separated language leaves a whole word
+    /// behind instead, and a long word is ten or twelve characters, so it is
+    /// given twice the room.
+    public static func slack(for language: SourceLanguage) -> Double {
+        language.isSpaceSeparated ? 12 : 6
+    }
+
+    /// Whether two lines were set in the same column, so that one of them can
+    /// say what measure the other was set to.
+    ///
+    /// Without this the widest line anywhere on the page would be the measure
+    /// for all of it, and every paragraph in the narrower of two columns
+    /// would be cut at every line. A line that crosses the gutter is in
+    /// neither column — it is a banner, and its measure is its own.
+    static func shares(
+        column line: RecognizedLine,
+        with other: RecognizedLine,
+        gutter: Double?
+    ) -> Bool {
+        guard let gutter else { return true }
+        if other.box.maxX <= gutter { return line.box.maxX <= gutter }
+        if other.box.minX >= gutter { return line.box.minX >= gutter }
+        return line.box.minX < gutter && line.box.maxX > gutter
     }
 
     /// Whether two lines belong to the same run of text.
@@ -345,6 +436,10 @@ public enum BlockAssembly {
     /// size. The last one is what keeps a heading out of the paragraph
     /// beneath it, where the first two alone would have accepted it, and it
     /// is the one this project was missing.
+    ///
+    /// All three are about the line below. Whether the line above had
+    /// anything left to wrap is a fourth question, asked in `fillsMeasure`,
+    /// because answering it needs the page rather than the pair.
     public static func continuesLine(
         _ upper: RecognizedLine,
         _ lower: RecognizedLine
