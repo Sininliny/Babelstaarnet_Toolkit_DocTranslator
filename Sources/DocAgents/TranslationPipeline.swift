@@ -118,7 +118,6 @@ public struct TranslationPipeline: Sendable {
 
         var brief = brief
         var pages: [TranslatedPage] = []
-        var documentContext: String?
         var profile = DocumentProfile.unknown
         // Set on the first page that had anything on it, not on the first
         // page. A document whose cover sheet recognizes as nothing must not
@@ -157,11 +156,6 @@ public struct TranslationPipeline: Sendable {
                     contested: blocks.filter(\.wasContested).count
                 )
             )
-
-            if documentContext == nil {
-                documentContext = blocks.first { $0.kind == .heading }?.text
-                    ?? blocks.first { $0.kind.isTranslatable }?.text
-            }
 
             // Everything that has to be decided about the document as a
             // whole is decided here: once, on the first page that had
@@ -235,11 +229,7 @@ public struct TranslationPipeline: Sendable {
                 }
             }
 
-            let translator = blockTranslator(
-                brief: brief,
-                documentContext: documentContext,
-                profile: profile
-            )
+            let translator = blockTranslator(brief: brief, profile: profile)
             var translated: [TranslatedBlock] = []
             for (position, block) in blocks.enumerated() {
                 try Task.checkCancellation()
@@ -261,9 +251,7 @@ public struct TranslationPipeline: Sendable {
                 // A heading governs what comes after it, not itself, so this
                 // is set once the heading has been translated.
                 if block.kind == .heading {
-                    sectionHeading = result.text.isEmpty
-                        ? block.text
-                        : result.text
+                    sectionHeading = usableAsContext(result.text)
                 }
                 if block.kind.isTranslatable {
                     context.previousSource = block.text
@@ -358,18 +346,31 @@ public struct TranslationPipeline: Sendable {
         }
     }
 
+    /// Whether a translated heading can be handed to the translator as
+    /// context, or has to be left out.
+    ///
+    /// Context is given in the target language, always, because a line in the
+    /// language being translated *out of* is a line a model will sometimes
+    /// translate instead of the block. So a heading whose own translation
+    /// failed — empty, or handed back as the Simplified Chinese it started
+    /// as — is not context: it is the failure, propagated to every block
+    /// underneath it. The heading is dropped instead, and those blocks are
+    /// translated without one. The threshold is `TextIntegrity`'s, so "still
+    /// in the source script" means the same thing here as it does there.
+    private func usableAsContext(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              languages.source.scriptShare(of: trimmed) <= 0.15
+        else { return nil }
+        return trimmed
+    }
+
     private func blockTranslator(
         brief: TranslationBrief,
-        documentContext: String?,
         profile: DocumentProfile
     ) -> BlockTranslator {
         let modelTranslator = engines.textAgent.map {
-            TextAgentTranslator(
-                agent: $0,
-                brief: brief,
-                documentContext: documentContext,
-                profile: profile
-            )
+            TextAgentTranslator(agent: $0, brief: brief, profile: profile)
         }
 
         // A brief the leading translator cannot read is not a brief, and

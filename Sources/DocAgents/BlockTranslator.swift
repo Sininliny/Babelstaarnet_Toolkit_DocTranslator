@@ -142,10 +142,46 @@ public struct BlockTranslator: Sendable {
            let alone = try? await translate(
                block,
                following: .none,
-               need: .none
+               need: .alone
            ), !alone.copiedTheSource {
             attempt = alone
             spent = .alone
+        }
+
+        // And where our own translator has now handed the source back with
+        // the page around it and again without, what the other one made of
+        // the same block.
+        //
+        // The pipeline already has that answer. It takes a second opinion on
+        // every block to score how far the two agree, and until now it did
+        // nothing with it but arithmetic — so a block where ours copied the
+        // Chinese and a dedicated translation model did not was a block where
+        // exactly one English rendering of the sentence existed and the app
+        // printed the Chinese instead. That is not a close call.
+        //
+        // Third and not first, and the ordering is the whole trade: a
+        // dedicated engine takes no instructions, so its answer may quietly
+        // ignore something the reader asked for. It is not trusted for being
+        // a fallback — it goes through the same reviewer and the same
+        // mechanical checks, `TextIntegrity` fails a block that ignores the
+        // brief, and the confidence score names the engine that wrote the
+        // line so that "why does this one block not follow my instruction?"
+        // has an answer on the page.
+        var fellBackTo: String?
+        if attempt.copiedTheSource, let secondOpinion,
+           let rescue = attempt.secondDraft,
+           !rescue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let verdict = await review(block: block, draft: rescue)
+            let findings = checks(
+                on: block,
+                translation: verdict?.revision ?? rescue
+            )
+            if !Attempt.copiedTheSource(findings) {
+                attempt.draft = rescue
+                attempt.verdict = verdict
+                attempt.findings = findings
+                fellBackTo = secondOpinion.engineName
+            }
         }
 
         return TranslatedBlock(
@@ -160,7 +196,8 @@ public struct BlockTranslator: Sendable {
                     findings: attempt.findings,
                     translatorAgreement: attempt.translatorAgreement,
                     reviewed: attempt.verdict != nil,
-                    revised: attempt.verdict?.revision != nil
+                    revised: attempt.verdict?.revision != nil,
+                    fellBackTo: fellBackTo
                 )
             ),
             context: spent
@@ -178,12 +215,19 @@ public struct BlockTranslator: Sendable {
         var verdict: AgentPrompts.ReviewVerdict?
         var findings: [IntegrityFinding]
         var translatorAgreement: Double?
+        /// What the other translator made of the same block, where there is
+        /// one. Kept rather than only scored: it is a finished translation
+        /// the pipeline has already paid for, and it is what the block falls
+        /// back to when ours comes back as its own source.
+        var secondDraft: String?
+
+        var copiedTheSource: Bool { Self.copiedTheSource(findings) }
 
         /// Whether the translator handed the source back rather than
         /// translating it. Both findings mean that: one for an answer
         /// identical to the source, one for an answer still largely in the
         /// source script.
-        var copiedTheSource: Bool {
+        static func copiedTheSource(_ findings: [IntegrityFinding]) -> Bool {
             findings.contains {
                 $0.kind == .echoedSource || $0.kind == .untranslatedScript
             }
@@ -202,21 +246,31 @@ public struct BlockTranslator: Sendable {
         )
         let secondDraft = await secondDraft(of: block)
         let verdict = await review(block: block, draft: draft)
-        let final = verdict?.revision ?? draft
         return Attempt(
             draft: draft,
             verdict: verdict,
-            findings: TextIntegrity.check(
-                source: block.text,
-                translation: final,
-                language: languages.source,
-                target: languages.target,
-                brief: brief,
-                profile: profile
+            findings: checks(
+                on: block,
+                translation: verdict?.revision ?? draft
             ),
             translatorAgreement: secondDraft.map {
                 TextSimilarity.score(draft, $0)
-            }
+            },
+            secondDraft: secondDraft
+        )
+    }
+
+    private func checks(
+        on block: ReconciledBlock,
+        translation: String
+    ) -> [IntegrityFinding] {
+        TextIntegrity.check(
+            source: block.text,
+            translation: translation,
+            language: languages.source,
+            target: languages.target,
+            brief: brief,
+            profile: profile
         )
     }
 

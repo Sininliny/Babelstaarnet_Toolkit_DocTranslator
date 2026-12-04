@@ -87,7 +87,7 @@ env \
     "${traits_argument[@]}" \
     --product Laesesalen
 
-binary_path="$(
+bin_dir="$(
     env \
         CLANG_MODULE_CACHE_PATH="$module_cache" \
         SWIFTPM_MODULECACHE_OVERRIDE="$module_cache" \
@@ -96,12 +96,26 @@ binary_path="$(
         -c "$configuration" \
         "${traits_argument[@]}" \
         --show-bin-path
-)/Laesesalen"
+)"
+binary_path="$bin_dir/Laesesalen"
 
 rm -rf "$app_dir"
 mkdir -p "$binary_dir" "$resource_dir"
 cp "$binary_path" "$binary_dir/Laesesalen"
 cp "$project_dir/Resources/Info.plist" "$app_dir/Contents/Info.plist"
+
+# The resource bundles SwiftPM builds for the dependencies, which sit beside
+# the binary in the build directory and are found there by `swift run` — and
+# nowhere at all once the binary has been copied somewhere else. One of them
+# holds MLX's compiled Metal kernels, so an app bundle without them starts,
+# opens a document, loads the weights, and fails on the first page with
+# "Failed to load the default metallib": the whole vision model, present and
+# unusable. Copied by pattern rather than by name because which dependencies
+# carry resources is SwiftPM's business and changes with the package graph.
+for bundle in "$bin_dir"/*.bundle; do
+    [[ -e "$bundle" ]] || continue
+    cp -R "$bundle" "$resource_dir/"
+done
 
 iconset_dir="$project_dir/.build/Laesesalen.iconset"
 rm -rf "$iconset_dir"
@@ -114,24 +128,40 @@ iconutil -c icns "$iconset_dir" -o "$resource_dir/Laesesalen.icns"
 
 signing_identity="${SIGNING_IDENTITY:-}"
 
-# Nothing is nested inside the bundle but the icon, so there is no inner code
-# to sign and --deep has nothing to reach.
+# The dependencies' resource bundles are nested code as far as macOS is
+# concerned, and a nested bundle has to be signed before the bundle that
+# contains it — an outer signature taken over unsigned inner code is a seal
+# over something that will fail to validate. Inside out rather than with
+# --deep, which Apple discourages and which would re-sign the outer bundle
+# with the inner one's arguments.
+sign() {
+    if [[ -n "$signing_identity" ]]; then
+        codesign \
+            --force \
+            --options runtime \
+            --timestamp \
+            --sign "$signing_identity" \
+            "$1"
+    else
+        # A stable designated requirement, so the permissions macOS grants
+        # this bundle survive a rebuild instead of being asked for again.
+        codesign \
+            --force \
+            --sign - \
+            --requirements '=designated => identifier "dev.sinin.laesesalen"' \
+            "$1"
+    fi
+}
+
+for bundle in "$resource_dir"/*.bundle; do
+    [[ -e "$bundle" ]] || continue
+    sign "$bundle"
+done
+sign "$app_dir"
+
 if [[ -n "$signing_identity" ]]; then
-    codesign \
-        --force \
-        --options runtime \
-        --timestamp \
-        --sign "$signing_identity" \
-        "$app_dir"
     echo "Signed with $signing_identity"
 else
-    # A stable designated requirement, so the permissions macOS grants this
-    # bundle survive a rebuild instead of being asked for again.
-    codesign \
-        --force \
-        --sign - \
-        --requirements '=designated => identifier "dev.sinin.laesesalen"' \
-        "$app_dir"
     echo "Ad-hoc signed with a stable designated requirement."
 fi
 

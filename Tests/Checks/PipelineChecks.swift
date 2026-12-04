@@ -223,6 +223,143 @@ func runPipelineChecks(_ report: Report) async {
     ).run(BlankPages(pageCount: 1))
     report.expect(none == nil, "a run with no translator fails loudly")
 
+    report.begin("pipeline/fallback")
+
+    // What happens to a block the app's own translator hands straight back.
+    //
+    // This is not hypothetical and it is not rare: a vision-language model
+    // doing the text work returns short blocks — a heading, a salutation, a
+    // signature line — as the Simplified Chinese it was given, and on the
+    // app's own sample page it did that to three blocks of seven. The
+    // pipeline was already asking a second translator for its own opinion of
+    // every one of those blocks, and throwing the answer away after scoring
+    // how far the two agreed. So the page printed Chinese while a correct
+    // English rendering of the same sentence sat in a local variable.
+    let salutation = "各部门同事："
+    let inEnglish = "To colleagues in all departments:"
+    let apple = "Apple Translation"
+    func aBlock(_ text: String) -> ReconciledBlock {
+        ReconciledBlock(
+            pageIndex: 0,
+            order: 0,
+            box: BlockBox(x: 0.1, y: 0.1, width: 0.5, height: 0.02),
+            kind: .paragraph,
+            text: text,
+            candidates: [.visionOCR: text],
+            agreement: 1,
+            settlement: .unanimous
+        )
+    }
+
+    let rescued = await BlockTranslator(
+        languages: languages,
+        translator: ScriptedTranslator { $0 },
+        secondOpinion: ScriptedTranslator(engineName: apple) {
+            $0 == salutation ? inEnglish : ""
+        }
+    ).translate(aBlock(salutation))
+    report.equal(
+        rescued.text,
+        inEnglish,
+        "a block our translator copied is taken from the other one"
+    )
+    report.expect(
+        !rescued.findings.contains {
+            $0.kind == .echoedSource || $0.kind == .untranslatedScript
+        },
+        "and is no longer reported as untranslated, because it is not"
+    )
+    report.expect(
+        rescued.confidence.reasons.contains { $0.contains(apple) },
+        "the score names the engine that wrote the line"
+    )
+    report.expect(
+        rescued.confidence.band != .high,
+        "and does not vouch for it: that engine cannot read the brief"
+    )
+
+    // The other translator is not trusted for being the fallback. Where it
+    // ignores something the reader asked for, the block is still taken — it
+    // is the only English anybody produced — and still fails the check that
+    // says so.
+    let keptAsWritten = GlossaryTerm(term: "王小明", handling: .keepAsWritten)
+    let unbriefed = await BlockTranslator(
+        languages: languages,
+        translator: ScriptedTranslator { $0 },
+        secondOpinion: ScriptedTranslator(engineName: apple) { _ in
+            "Mr Wang Xiaoming has signed this contract."
+        },
+        brief: TranslationBrief(glossary: [keptAsWritten])
+    ).translate(aBlock("王小明先生已签署本合同。"))
+    report.expect(
+        unbriefed.text.contains("Wang Xiaoming"),
+        "the fallback is still used when it is the only translation there is"
+    )
+    report.expect(
+        unbriefed.findings.contains { $0.kind == .briefIgnored },
+        "and is checked against the brief like any other translation"
+    )
+
+    // Two translators that both hand the source back leave the block where it
+    // was: reported, not quietly replaced with the same Chinese twice.
+    let neither = await BlockTranslator(
+        languages: languages,
+        translator: ScriptedTranslator { $0 },
+        secondOpinion: ScriptedTranslator(engineName: apple) { $0 }
+    ).translate(aBlock(salutation))
+    report.expect(
+        neither.findings.contains { $0.kind == .echoedSource },
+        "a block neither translator managed is still reported"
+    )
+    report.expect(
+        neither.confidence.band == .low,
+        "and needs a human"
+    )
+
+    // And a block the app's own translator managed is not second-guessed: the
+    // fallback exists for a failure, not as a vote.
+    let ours = await BlockTranslator(
+        languages: languages,
+        translator: ScriptedTranslator { _ in inEnglish },
+        secondOpinion: ScriptedTranslator(engineName: apple) { _ in
+            "Dear colleagues of all departments,"
+        }
+    ).translate(aBlock(salutation))
+    report.equal(
+        ours.text,
+        inEnglish,
+        "a translation that worked is kept, whatever the other engine said"
+    )
+
+    // The retry with the context taken away still comes first, because it is
+    // our own translator — the one that can follow an instruction — being
+    // asked the same question a second time.
+    let attempts = Counter()
+    let secondTime = await BlockTranslator(
+        languages: languages,
+        translator: ScriptedTranslator { source in
+            attempts.value += 1
+            return attempts.value == 1 ? source : inEnglish
+        },
+        secondOpinion: ScriptedTranslator(engineName: apple) { _ in
+            "Dear colleagues of all departments,"
+        }
+    ).translate(
+        aBlock(salutation),
+        following: TranslationContext(
+            previousTarget: "Chaoyang District People's Court, Beijing"
+        )
+    )
+    report.equal(
+        secondTime.text,
+        inEnglish,
+        "a block that translates on the second try keeps our own English"
+    )
+    report.expect(
+        secondTime.context.retriedAlone,
+        "and the document records that it was retried on its own"
+    )
+
     report.begin("pipeline/brief")
 
     let name = "王小明先生已签署本合同，其住所位于北京市朝阳区。"

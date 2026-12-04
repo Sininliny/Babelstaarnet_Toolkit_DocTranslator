@@ -17,6 +17,17 @@ import LanguageChinese
 /// the real model against the same lines, and what is reported is the share of
 /// the answer that is still in the source script. `swift run --traits
 /// MLXEngine Checks --prompt-probe`.
+///
+/// The first thing this measured was how much of the *line before* a block is
+/// shown, which is what `AdaptiveContext` and `ContextNeed.retriedAlone` came
+/// out of. What it measures now is the one piece of the prompt that was never
+/// part of that: the document's title, which is put in front of every block
+/// in the language being translated *out of*, and which no `ContextNeed` can
+/// withhold.
+private extension Optional where Wrapped == String {
+    var orEmpty: String { self ?? "" }
+}
+
 enum PromptProbe {
     static func run() async {
         let languages = SimplifiedChinese.toEnglish
@@ -30,52 +41,57 @@ enum PromptProbe {
         }
         let agent = MLXTextAgent(store: store, name: model.displayName)
 
-        // The blocks the full run left untranslated, plus two it managed, so
-        // a variant that fixes one and breaks the other is visible.
-        let blocks = [
-            "一、支付货款人民币580000元及利息23400元；",
-            "二、支付违约金人民币46000元；",
-            "三、承担案件受理费9800元、执行费4900元。",
-            "限你于收到本通知之日起3日内履行下列义务：",
-            "如对本通知有异议，可在收到之日起10日内向本院提出书面异议。"
+        // The blocks a full run of the sample page hands back untranslated,
+        // and two it manages, so a variant that fixes one and breaks the
+        // other is visible. The short ones are the ones that fail: a heading,
+        // a salutation, a signature line.
+        let blocks: [(String, BlockKind)] = [
+            ("关于门禁系统升级的通知", .heading),
+            ("各部门同事：", .paragraph),
+            ("行政办公室 010-12345678", .paragraph),
+            (
+                "为加强办公区域安全管理，本院定于2024年3月15日起对门禁系统进行升级。",
+                .paragraph
+            ),
+            ("升级期间请携带工作证，逾期未领取新卡的罚款为500元。", .paragraph)
         ]
+
+        // The page around them, as the pipeline actually has it by the time
+        // these blocks are reached.
         let context = TranslationContext(
-            previousSource: "本院于2024年3月15日立案执行，依法向你发出本通知。",
-            previousTarget: "This court opened enforcement proceedings on "
-                + "15 March 2024 and issues this notice to you accordingly."
+            previousSource: "北京市朝阳区人民法院",
+            previousTarget: "Chaoyang District People's Court, Beijing",
+            nextSource: "各部门同事：",
+            sectionHeading: "Chaoyang District People's Court, Beijing"
+        )
+        let widened = ContextNeed(
+            previousSource: true,
+            previousTarget: true,
+            following: true,
+            heading: true
         )
 
-        // Each variant builds the whole prompt itself, so what is being
-        // compared is the finished string rather than a flag. They differ
-        // only in the two sentences around the block: how the context is
-        // closed off, and how the block is asked for.
-        let source = context.previousSource ?? ""
-        let target = context.previousTarget ?? ""
+        // The document's title, as the pipeline takes it: the first heading
+        // on the first page, in Simplified Chinese, because that is what was
+        // printed. And the same title in English, which is what the pipeline
+        // has for it the moment that heading has itself been translated.
+        let titleAsPrinted = "北京市朝阳区人民法院"
+        let titleInEnglish = "Chaoyang District People's Court, Beijing"
 
-        // What is being compared is how much of the line before is shown, not
-        // how the asking is worded — the wording made no measurable
-        // difference and this did.
-        let variants: [(String, (String) -> String)] = [
-            ("no context", { text in
-                "Translate this text:\n" + text
-            }),
-            ("English of the line before", { text in
-                "The line before it was translated as:\n" + target + "\n"
-                    + "\nTranslate only what follows.\n\n"
-                    + "Translate this text:\n" + text
-            }),
-            ("both halves of the line before", { text in
-                "The line before it reads:\n" + source + "\n"
-                    + "The line before it was translated as:\n" + target + "\n"
-                    + "\nTranslate only what follows.\n\n"
-                    + "Translate this text:\n" + text
-            }),
-            ("both halves, current wording", { text in
-                "The line before it reads:\n" + source + "\n"
-                    + "The line before it was translated as:\n" + target + "\n"
-                    + "\nThat is context. Do not translate any of it.\n\n"
-                    + "Translate this text, and nothing else:\n" + text
-            })
+        // The body of every variant is built by the real prompt builder, so
+        // what is compared is the string the app would actually send. The
+        // title line is prepended here rather than asked of the builder,
+        // because the builder no longer writes one — this is the measurement
+        // that took it out, kept so that putting it back has to argue with a
+        // number.
+        let variants: [(String, String?, ContextNeed)] = [
+            ("as it shipped: Chinese title, full context",
+             titleAsPrinted, widened),
+            ("Chinese title, no other context", titleAsPrinted, .none),
+            ("English title, full context", titleInEnglish, widened),
+            ("English title, no other context", titleInEnglish, .none),
+            ("no title, full context", nil, widened),
+            ("no title, no other context — truly alone", nil, .none)
         ]
 
         let instructions = AgentPrompts.translationInstructions(
@@ -86,15 +102,22 @@ enum PromptProbe {
         // greedy decode is where a small model's repetition loops come from —
         // so one block coming back untranslated once is noise and a wording
         // that does it three times in fifteen is not.
-        let rounds = 5
-        for (label, build) in variants {
+        let rounds = 3
+        for (label, title, need) in variants {
             var left = 0
             var examples: [String] = []
             for _ in 0..<rounds {
-                for text in blocks {
+                for (text, kind) in blocks {
                     let answer = (try? await agent.answer(
                         instructions: instructions,
-                        prompt: build(text),
+                        prompt: title.map {
+                            "This is from a document titled: \($0)\n\n"
+                        }.orEmpty + AgentPrompts.translationPrompt(
+                            text: text,
+                            kind: kind,
+                            following: context,
+                            need: need
+                        ),
                         expecting: .prose(approximately: text.count * 4 + 200)
                     )) ?? ""
                     let english = AgentPrompts.stripPreamble(answer)

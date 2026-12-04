@@ -110,7 +110,6 @@ func runProfileChecks(_ report: Report) async {
     let prompt = AgentPrompts.translationPrompt(
         text: following,
         kind: .paragraph,
-        documentContext: nil,
         following: after,
         need: AdaptiveContext.need(
             for: following,
@@ -134,8 +133,7 @@ func runProfileChecks(_ report: Report) async {
     report.expect(
         !AgentPrompts.translationPrompt(
             text: following,
-            kind: .paragraph,
-            documentContext: nil
+            kind: .paragraph
         ).contains("The line before"),
         "with no context, nothing is invented"
     )

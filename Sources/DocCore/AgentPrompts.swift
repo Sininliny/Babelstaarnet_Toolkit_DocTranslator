@@ -637,10 +637,26 @@ public enum AgentPrompts {
     ///
     /// What is included is decided by `AdaptiveContext`, not here. See
     /// `ContextNeed` for why that is a decision at all.
+    ///
+    /// Nothing is included that `ContextNeed` did not ask for, and that is a
+    /// rule rather than an observation. The prompt used to open with the
+    /// document's title, taken from the page and therefore in the language
+    /// being translated *out of*, outside the need — so no block could
+    /// decline it, the retry that exists to strip a block's context could not
+    /// strip it, and the sentence that tells the model the surrounding lines
+    /// are context did not cover it. Put to a 3B over the blocks of the app's
+    /// own sample page, fifteen attempts a shape: with that title and the
+    /// usual context, twelve came back as their own source; with the title
+    /// translated into English first, eight; with the title gone, five; with
+    /// neither the title nor any other context, none at all. The 7B failed
+    /// the same three blocks on a full run of the same page, so this is not a
+    /// small model's problem. What the document is belongs in the
+    /// instructions, where `DocumentProfile` puts it in the target language
+    /// and no model can mistake it for something to translate.
+    /// `Checks --prompt-probe` is the measurement.
     public static func translationPrompt(
         text: String,
         kind: BlockKind,
-        documentContext: String?,
         terms: [GlossaryTerm] = [],
         following context: TranslationContext = .none,
         need: ContextNeed = .none
@@ -648,10 +664,6 @@ public enum AgentPrompts {
         var prompt = ""
         var hasContext = false
 
-        if let documentContext, !documentContext.isEmpty {
-            prompt += "This is from a document titled: "
-                + String(documentContext.prefix(120)) + "\n\n"
-        }
         // The heading first, because it is the widest thing here: it says
         // what the whole section is, and a row of a table means whatever its
         // column says it means.

@@ -18,18 +18,15 @@ public struct TextAgentTranslator: TranslationEngine {
     public var isBuiltIn: Bool { agent.isBuiltIn }
     private let agent: any TextAgent
     private let brief: TranslationBrief
-    private let documentContext: String?
     private let profile: DocumentProfile
 
     public init(
         agent: any TextAgent,
         brief: TranslationBrief = .none,
-        documentContext: String? = nil,
         profile: DocumentProfile = .unknown
     ) {
         self.agent = agent
         self.brief = brief
-        self.documentContext = documentContext
         self.profile = profile
     }
 
@@ -81,7 +78,6 @@ public struct TextAgentTranslator: TranslationEngine {
             prompt: AgentPrompts.translationPrompt(
                 text: text,
                 kind: kind,
-                documentContext: documentContext,
                 terms: agreed + lookedUp + brief.glossary(applyingTo: text),
                 following: context,
                 need: need

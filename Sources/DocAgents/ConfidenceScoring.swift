@@ -34,6 +34,11 @@ public enum ConfidenceScoring {
         /// Whether a reviewer looked at it, and what it said.
         public let reviewed: Bool
         public let revised: Bool
+        /// The engine this block was translated by when the leading one
+        /// handed the source text back and the other one did not. Nil — the
+        /// translator that was meant to do the work did it — is the ordinary
+        /// answer.
+        public let fellBackTo: String?
 
         public init(
             agreement: Double?,
@@ -41,7 +46,8 @@ public enum ConfidenceScoring {
             findings: [IntegrityFinding],
             translatorAgreement: Double?,
             reviewed: Bool,
-            revised: Bool
+            revised: Bool,
+            fellBackTo: String? = nil
         ) {
             self.agreement = agreement
             self.settlement = settlement
@@ -49,6 +55,7 @@ public enum ConfidenceScoring {
             self.translatorAgreement = translatorAgreement
             self.reviewed = reviewed
             self.revised = revised
+            self.fellBackTo = fellBackTo
         }
     }
 
@@ -90,7 +97,20 @@ public enum ConfidenceScoring {
             score -= (1 - agreement) * 0.4
         }
 
-        if let translatorAgreement = inputs.translatorAgreement {
+        if let fellBackTo = inputs.fellBackTo {
+            // Reported rather than hidden, and it is the more useful half of
+            // what happened: a reader who asked for something and finds one
+            // block ignoring it is owed the reason on that block. The
+            // agreement figure is not worth printing alongside it — it
+            // measured our own answer, which was the source text, against the
+            // one actually being shipped, so of course the two differ.
+            score -= 0.15
+            reasons.append(
+                "Our translator handed the source text back, so this line is "
+                    + "\(fellBackTo)'s — which cannot follow your "
+                    + "instructions"
+            )
+        } else if let translatorAgreement = inputs.translatorAgreement {
             if translatorAgreement < 0.45 {
                 score -= 0.2
                 reasons.append(

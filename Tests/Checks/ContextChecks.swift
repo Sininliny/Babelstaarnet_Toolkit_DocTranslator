@@ -172,7 +172,6 @@ func runContextChecks(_ report: Report) async {
     let widened = AgentPrompts.translationPrompt(
         text: "该方应当在三十日内答复。",
         kind: .paragraph,
-        documentContext: nil,
         following: settled,
         need: refers
     )
@@ -183,7 +182,6 @@ func runContextChecks(_ report: Report) async {
     let narrow = AgentPrompts.translationPrompt(
         text: "本协议自双方签字之日起生效，有效期为三年，期满后可以续签。",
         kind: .paragraph,
-        documentContext: nil,
         following: settled,
         need: standsAlone
     )
@@ -203,11 +201,43 @@ func runContextChecks(_ report: Report) async {
         AgentPrompts.translationPrompt(
             text: "68.4",
             kind: .tableRow,
-            documentContext: nil,
             following: inATable,
             need: need("68.4", kind: .tableRow, inATable)
         ).contains("Test results"),
         "and a cell arrives under its column heading"
+    )
+
+    report.begin("context/nothing-unasked-for")
+
+    // The rule the prompt builder is held to, rather than one more instance
+    // of it. What the document is called used to be written in front of every
+    // block, taken from the page and so in Simplified Chinese, outside the
+    // need entirely — which meant no block could decline it, the retry that
+    // exists to take a block's context away could not take it away, and the
+    // sentence that says the lines above are context did not cover it. It
+    // cost twelve of fifteen attempts on the app's own sample page against
+    // none at all with an empty prompt. So: a need that asked for nothing
+    // gets a prompt with nothing in it.
+    let everythingAvailable = TranslationContext(
+        previousSource: "北京市朝阳区人民法院",
+        previousTarget: "Chaoyang District People's Court, Beijing",
+        nextSource: "为加强办公区域安全管理。",
+        sectionHeading: "Chaoyang District People's Court, Beijing"
+    )
+    report.expect(
+        ContextNeed.alone.isEmpty,
+        "a block retried on its own has been given nothing"
+    )
+    let alone = AgentPrompts.translationPrompt(
+        text: "各部门同事：",
+        kind: .paragraph,
+        following: everythingAvailable,
+        need: .alone
+    )
+    report.equal(
+        alone,
+        "Translate this text, and nothing else:\n各部门同事：",
+        "and a block retried on its own is sent nothing but the block"
     )
 
     report.begin("context/reasoning")
