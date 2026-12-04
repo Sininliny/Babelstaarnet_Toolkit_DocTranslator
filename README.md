@@ -239,6 +239,12 @@ swift run --traits MLXEngine Checks --full-run ./out   # the whole app, on a pag
 swift run --traits MLXEngine Checks --prompt-probe     # does it actually translate
 ```
 
+## Repository and recovery
+
+See the [repository layout and recovery guide](docs/RECOVERY.md) for a map
+of the source, the preserved work-in-progress branches, and what to restore
+after deleting a local checkout.
+
 ---
 
 **[How it works →](docs/HOW_IT_WORKS.md)** — the pipeline, the agents, and the

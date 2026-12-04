@@ -1,7 +1,7 @@
 # Swift Package Manager
 .build/
 .swiftpm/
-Package.resolved
+# Package.resolved is tracked to pin application dependencies.
 
 # Xcode
 xcuserdata/
@@ -23,3 +23,6 @@ Samples/private/
 
 # Personal Claude Code settings (machine-specific paths)
 .claude/settings.local.json
+
+# Local worktree copies; unfinished source is preserved on archive branches.
+.claude/worktrees/
