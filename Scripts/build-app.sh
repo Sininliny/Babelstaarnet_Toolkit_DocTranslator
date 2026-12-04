@@ -87,7 +87,7 @@ env \
     "${traits_argument[@]}" \
     --product Laesesalen
 
-binary_path="$(
+bin_dir="$(
     env \
         CLANG_MODULE_CACHE_PATH="$module_cache" \
         SWIFTPM_MODULECACHE_OVERRIDE="$module_cache" \
@@ -96,12 +96,44 @@ binary_path="$(
         -c "$configuration" \
         "${traits_argument[@]}" \
         --show-bin-path
-)/Laesesalen"
+)"
 
 rm -rf "$app_dir"
 mkdir -p "$binary_dir" "$resource_dir"
-cp "$binary_path" "$binary_dir/Laesesalen"
+cp "$bin_dir/Laesesalen" "$binary_dir/Laesesalen"
 cp "$project_dir/Resources/Info.plist" "$app_dir/Contents/Info.plist"
+
+# The resource bundles SwiftPM builds beside the binary, carried into the app
+# with it.
+#
+# These are not optional extras. `mlx-swift_Cmlx.bundle` holds
+# `default.metallib` — MLX's compiled Metal kernels — and MLX without it does
+# not fall back to anything: it throws a C++ exception the first time it asks
+# the GPU for anything, which is not a Swift error, cannot be caught, and ends
+# the process. The app launched, listed its engines, downloaded a model, and
+# died the instant somebody pressed Translate.
+#
+# Nothing caught it before because `swift build`, `swift run` and `make test`
+# all run the binary out of the directory these bundles are already in. The
+# app bundle is the one place they have to be put deliberately, and this
+# script did not put them there.
+for bundle in "$bin_dir"/*.bundle(N); do
+    cp -R "$bundle" "$resource_dir/"
+done
+
+# Said out loud rather than left to the first page somebody translates. A
+# build that omits this again should fail here, on the build machine, and not
+# on a stranger's Mac a fortnight later.
+if (( ${#traits_argument} )); then
+    metallib="$resource_dir/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
+    if [[ ! -f "$metallib" ]]; then
+        echo "Built with the app's own vision model, but the Metal kernels"
+        echo "are not in the bundle. The app would abort on the first page"
+        echo "it tried to read. Expected:"
+        echo "  $metallib"
+        exit 1
+    fi
+fi
 
 iconset_dir="$project_dir/.build/Laesesalen.iconset"
 rm -rf "$iconset_dir"
@@ -114,24 +146,32 @@ iconutil -c icns "$iconset_dir" -o "$resource_dir/Laesesalen.icns"
 
 signing_identity="${SIGNING_IDENTITY:-}"
 
-# Nothing is nested inside the bundle but the icon, so there is no inner code
-# to sign and --deep has nothing to reach.
 if [[ -n "$signing_identity" ]]; then
-    codesign \
-        --force \
-        --options runtime \
-        --timestamp \
-        --sign "$signing_identity" \
-        "$app_dir"
+    sign=(--force --options runtime --timestamp --sign "$signing_identity")
+    # A stable designated requirement, so the permissions macOS grants this
+    # bundle survive a rebuild instead of being asked for again. It names the
+    # app's own identifier, so it is for the app and not for what is inside
+    # it.
+    app_sign=("${sign[@]}")
+else
+    sign=(--force --sign -)
+    app_sign=(
+        "${sign[@]}"
+        --requirements '=designated => identifier "dev.sinin.laesesalen"'
+    )
+fi
+
+# Inside out. The resource bundles are nested code as far as codesign is
+# concerned, and one signed after the app it sits inside invalidates the
+# app's own signature.
+for bundle in "$resource_dir"/*.bundle(N); do
+    codesign "${sign[@]}" "$bundle"
+done
+codesign "${app_sign[@]}" "$app_dir"
+
+if [[ -n "$signing_identity" ]]; then
     echo "Signed with $signing_identity"
 else
-    # A stable designated requirement, so the permissions macOS grants this
-    # bundle survive a rebuild instead of being asked for again.
-    codesign \
-        --force \
-        --sign - \
-        --requirements '=designated => identifier "dev.sinin.laesesalen"' \
-        "$app_dir"
     echo "Ad-hoc signed with a stable designated requirement."
 fi
 
